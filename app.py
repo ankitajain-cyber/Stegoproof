@@ -1,24 +1,62 @@
-﻿"""StegoProof Streamlit Web Interface (Phase 1: Deterministic Forensic Core)."""
+﻿"""StegoProof Streamlit Web Interface (Deterministic Core + Calibrated LR + Robustness)."""
 
 import sys
 from pathlib import Path
+from typing import Optional, Tuple
 
+import numpy as np
 import streamlit as st
 
-# Ensure local src/ package is importable regardless of working directory
 ROOT_DIR = Path(__file__).resolve().parent
 SRC_DIR = ROOT_DIR / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 from stegoproof import (
+    RECOMPRESSION_TIERS,
+    ForensicLRCalibrator,
+    StegoDetector,
     __version__,
     analyze_jpeg_bytes,
     build_support_pdf_bytes,
     extract_metadata_from_bytes,
     generate_block_heatmap_from_bytes,
     hash_report_for_bytes,
+    load_scores_csv,
+    render_tippett_plot_bytes,
+    simulate_recompression_bytes,
 )
+
+PROD_MODEL_DIR = ROOT_DIR / "models" / "production"
+DEFAULT_CKPT_PATH = PROD_MODEL_DIR / "stegonet_best.pt"
+DEFAULT_CAL_JSON = PROD_MODEL_DIR / "calibrator.json"
+DEFAULT_VAL_CSV = PROD_MODEL_DIR / "validation_scores.csv"
+
+
+@st.cache_resource
+def load_ml_artifacts(
+    ckpt_path_str: str,
+    cal_json_str: str,
+    val_csv_str: str,
+) -> Tuple[StegoDetector, Optional[ForensicLRCalibrator], Optional[bytes]]:
+    """Load StegoNet checkpoint, fitted LR calibrator, and reference Tippett plot."""
+    detector = StegoDetector(checkpoint_path=ckpt_path_str)
+    calibrator: Optional[ForensicLRCalibrator] = None
+    tippett_bytes: Optional[bytes] = None
+
+    cal_path = Path(cal_json_str)
+    if cal_path.is_file():
+        calibrator = ForensicLRCalibrator.load(cal_path)
+        val_csv = Path(val_csv_str)
+        if val_csv.is_file():
+            val_x, val_y = load_scores_csv(val_csv)
+            log10_lrs = calibrator.transform_log_lr(val_x) / np.log(10.0)
+            tippett_bytes = render_tippett_plot_bytes(
+                log10_lrs[val_y == 1],
+                log10_lrs[val_y == 0],
+            )
+    return detector, calibrator, tippett_bytes
+
 
 st.set_page_config(
     page_title="StegoProof — Forensic Steganalysis",
@@ -53,10 +91,21 @@ with st.sidebar:
         step=0.04,
     )
     st.divider()
+    st.subheader("Robustness / Channel Simulation")
+    tier_key = st.selectbox(
+        "Exhibit Channel Condition",
+        options=list(RECOMPRESSION_TIERS.keys()),
+        format_func=lambda k: RECOMPRESSION_TIERS[k]["label"],
+        help="Simulate social-app resize/recompression to observe calibration reliability degradation.",
+    )
+    st.divider()
+    ckpt_exists = DEFAULT_CKPT_PATH.is_file()
+    cal_exists = DEFAULT_CAL_JSON.is_file()
     st.markdown(
         "**Pipeline Status**\n"
-        "- Phase 1: Deterministic Core (Active)\n"
-        "- Phase 3/4: Calibrated CNN Likelihood Ratio (Pending)"
+        "- Deterministic Core: Active\n"
+        f"- StegoNet Checkpoint: {'Loaded' if ckpt_exists else 'Awaiting models/production/stegonet_best.pt'}\n"
+        f"- LR Calibrator: {'Loaded' if cal_exists else 'Awaiting models/production/calibrator.json'}"
     )
 
 uploaded_file = st.file_uploader(
@@ -68,52 +117,105 @@ if uploaded_file is None:
     st.markdown(
         "Upload an image file above to compute its **SHA-256 digest**, inspect **EXIF/metadata**, "
         "audit **JPEG DQT/EOI structure & embedded file signatures**, generate a **block-wise "
-        "statistical heatmap**, and export a **PDF forensic support document**."
+        "statistical heatmap**, evaluate **calibrated Likelihood Ratio (LR)** with reliability "
+        "guardrails, and export a **PDF forensic support document**."
     )
     st.stop()
 
-raw_bytes = uploaded_file.getvalue()
+original_bytes = uploaded_file.getvalue()
 file_name = uploaded_file.name
+tier_cfg = RECOMPRESSION_TIERS[tier_key]
 
-with st.spinner("Running deterministic forensic analysis..."):
-    hash_info = hash_report_for_bytes(raw_bytes, file_name=file_name)
-    meta_info = extract_metadata_from_bytes(raw_bytes)
-    jpeg_info = analyze_jpeg_bytes(raw_bytes, file_name=file_name)
+if tier_key == "clean_original":
+    working_bytes = original_bytes
+    degraded_reason = None
+else:
+    working_bytes = simulate_recompression_bytes(
+        original_bytes,
+        jpeg_quality=tier_cfg["jpeg_quality"],
+        max_long_edge=tier_cfg["max_long_edge"],
+    )
+    degraded_reason = (
+        f"Simulated channel recompression applied ({tier_cfg['label']}); "
+        "training distribution mismatch may invalidate LR calibration"
+    )
+    st.warning(
+        f"**Simulated Channel Degradation Active:** {tier_cfg['description']} "
+        "Primary SHA-256 is computed on the unmodified uploaded exhibit; structural and ML checks "
+        "reflect the simulated degraded stream."
+    )
+
+with st.spinner("Running deterministic & calibrated forensic analysis..."):
+    # Always hash original uploaded exhibit bytes for chain-of-custody integrity
+    hash_info = hash_report_for_bytes(original_bytes, file_name=file_name)
+    meta_info = extract_metadata_from_bytes(working_bytes)
+    jpeg_info = analyze_jpeg_bytes(working_bytes, file_name=file_name)
     heatmap_info = generate_block_heatmap_from_bytes(
-        raw_bytes,
+        working_bytes,
         file_name=file_name,
         block_size=block_size,
         alpha=overlay_alpha,
     )
+
+    detector, calibrator, tippett_png_bytes = load_ml_artifacts(
+        str(DEFAULT_CKPT_PATH),
+        str(DEFAULT_CAL_JSON),
+        str(DEFAULT_VAL_CSV),
+    )
+    det_out = detector.predict_logit_from_bytes(working_bytes)
+
+    if det_out["available"] and calibrator is not None:
+        lr_info = calibrator.predict_lr(
+            det_out["raw_logit"],
+            force_unreliable_reason=degraded_reason,
+        )
+        lr_info["raw_logit"] = det_out["raw_logit"]
+    elif det_out["available"]:
+        lr_info = {
+            "status": "LR not reliable",
+            "reliable": False,
+            "raw_logit": det_out["raw_logit"],
+            "lr_value": "Suppressed (Calibrator missing)",
+            "log10_lr": "Suppressed",
+            "reliability_note": "LR not reliable: calibrator.json not found in models/production/.",
+        }
+    else:
+        lr_info = {
+            "status": "LR not reliable",
+            "reliable": False,
+            "raw_logit": None,
+            "lr_value": "Pending trained checkpoint",
+            "log10_lr": "Pending",
+            "reliability_note": f"LR not reliable: {det_out.get('reason', 'Model checkpoint not loaded.')}",
+        }
+
     pdf_bytes = build_support_pdf_bytes(
         hash_info=hash_info,
         metadata_info=meta_info,
         jpeg_info=jpeg_info,
         heatmap_info=heatmap_info,
-        lr_info=None,
+        lr_info=lr_info,
+        tippett_png_bytes=tippett_png_bytes,
     )
 
 # Top-level summary metrics
 m1, m2, m3, m4 = st.columns(4)
-m1.metric("File Size", f"{hash_info['size_bytes']:,} B")
+m1.metric("Exhibit Size", f"{hash_info['size_bytes']:,} B")
 m2.metric(
-    "Format & Resolution",
-    f"{meta_info.get('format', 'N/A')} ({meta_info.get('width', '?')}x{meta_info.get('height', '?')})"
-    if meta_info.get("readable")
-    else "Unreadable",
-)
-m3.metric(
     "JPEG Anomalies",
     len(jpeg_info.get("anomalies", [])) if jpeg_info.get("is_jpeg") else "N/A (Non-JPEG)",
 )
-m4.metric(
+m3.metric(
     "Suspicious Blocks (z >= 2.5)",
     f"{heatmap_info.get('suspicious_block_count', 0)} / {heatmap_info.get('total_blocks', 0)}"
     if heatmap_info.get("readable")
     else "N/A",
 )
+m4.metric(
+    "Calibrated LR Status",
+    f"LR = {lr_info['lr_value']}" if lr_info.get("reliable") else "LR not reliable",
+)
 
-# PDF Download bar
 st.download_button(
     label="Download PDF Forensic Support Document (Section 63(4) BSA Support)",
     data=pdf_bytes,
@@ -133,7 +235,7 @@ tab_integrity, tab_jpeg, tab_heatmap, tab_lr = st.tabs(
 
 with tab_integrity:
     st.subheader("Cryptographic Hash & Timestamp (IST)")
-    st.code(f"SHA-256: {hash_info['sha256']}", language="text")
+    st.code(f"SHA-256 (Original Uploaded Bytes): {hash_info['sha256']}", language="text")
     c1, c2 = st.columns(2)
     with c1:
         st.write(f"**File Name:** `{hash_info['file_name']}`")
@@ -142,9 +244,9 @@ with tab_integrity:
     with c2:
         if meta_info.get("readable"):
             st.write(f"**Container / Color Mode:** {meta_info.get('format')} / {meta_info.get('mode')}")
+            st.write(f"**Resolution:** {meta_info.get('width')} x {meta_info.get('height')} px")
             st.write(f"**EXIF Present:** {'Yes' if meta_info.get('has_exif') else 'No'}")
             st.write(f"**GPS Present:** {'Yes' if meta_info.get('gps_present') else 'No'}")
-            st.write(f"**ICC Profile:** {'Present' if meta_info.get('has_icc_profile') else 'Absent'}")
         else:
             st.error(meta_info.get("error", "Unable to read image metadata."))
 
@@ -202,7 +304,7 @@ with tab_heatmap:
     else:
         col_orig, col_heat = st.columns(2)
         with col_orig:
-            st.image(raw_bytes, caption="Original Exhibit Image", use_container_width=True)
+            st.image(working_bytes, caption="Analyzed Image Stream", use_container_width=True)
         with col_heat:
             st.image(
                 heatmap_info["heatmap_png_bytes"],
@@ -220,10 +322,22 @@ with tab_heatmap:
             st.table(heatmap_info["top_suspicious_blocks"])
 
 with tab_lr:
-    st.subheader("Calibrated Likelihood Ratio (LR) Evaluation")
-    st.warning(
-        "**Phase 4 Model Pending:** The CNN steganalysis detector and LR calibrator "
-        "(logistic regression / PAV + Cllr/ECE reliability check) will connect here in Phase 4. "
-        "When calibration error exceeds valid bounds (e.g., severe social-app recompression), "
-        "this panel will explicitly output **'LR not reliable'**."
-    )
+    st.subheader("Calibrated Likelihood Ratio (LR) & Reliability Audit")
+    if lr_info.get("reliable"):
+        st.success(f"**Status:** {lr_info['status']} — {lr_info.get('verbal_scale', '')}")
+        c_lr1, c_lr2, c_lr3 = st.columns(3)
+        c_lr1.metric("Calibrated Likelihood Ratio (LR)", lr_info["lr_value"])
+        c_lr2.metric("log10(LR)", lr_info["log10_lr"])
+        c_lr3.metric("Raw StegoNet Logit s(x)", lr_info.get("raw_logit", "N/A"))
+    else:
+        st.error(f"**Status: LR not reliable** — {lr_info.get('reliability_note', '')}")
+        if lr_info.get("raw_logit") is not None:
+            st.write(f"**Unreliable Raw Detector Logit s(x):** `{lr_info['raw_logit']}` (suppressed from LR conversion)")
+
+    if lr_info.get("validation_metrics"):
+        st.subheader("Held-Out Validation Calibration Metrics")
+        st.json(lr_info["validation_metrics"])
+
+    if tippett_png_bytes is not None:
+        st.subheader("Validation Tippett Plot (Empirical LR Exceedance Curves)")
+        st.image(tippett_png_bytes, use_container_width=False)
