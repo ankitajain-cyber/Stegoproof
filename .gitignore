@@ -6,3 +6,5 @@ models/
 reports/
 .env
 .ipynb_checkpoints/
+
+.venv312/
