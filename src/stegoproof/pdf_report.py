@@ -1,5 +1,6 @@
-﻿"""ReportLab PDF technical support document generator for StegoProof."""
+"""ReportLab PDF technical support document generator for StegoProof."""
 
+import html
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Dict, Optional, Union
@@ -60,6 +61,24 @@ def _kv_table(rows: list, col_widths=(55 * mm, 120 * mm)) -> Table:
     return tbl
 
 
+def _stat_value_text(test: Dict[str, Any], plausibility_warning: Optional[str]) -> str:
+    """One-line value text for a statistical screening test row (HTML-escaped)."""
+    indicator = str(test.get("indicator", "-"))
+    if indicator == "inconclusive" and plausibility_warning:
+        value = "value withheld (inconclusive)"
+    elif test.get("p_embedding") is not None:
+        value = f"p(embedding) = {test['p_embedding']}"
+    elif test.get("estimated_rate") is not None:
+        value = f"estimated rate = {test['estimated_rate']}"
+    else:
+        value = "no value"
+    note = str(test.get("note", ""))
+    text = f"<b>{html.escape(indicator.upper())}</b> - {html.escape(value)}"
+    if note:
+        text += f"<br/><i>{html.escape(note)}</i>"
+    return text
+
+
 def build_support_pdf_bytes(
     hash_info: Dict[str, Any],
     metadata_info: Dict[str, Any],
@@ -67,6 +86,7 @@ def build_support_pdf_bytes(
     heatmap_info: Optional[Dict[str, Any]] = None,
     lr_info: Optional[Dict[str, Any]] = None,
     tippett_png_bytes: Optional[bytes] = None,
+    stat_info: Optional[Dict[str, Any]] = None,
 ) -> bytes:
     """Generate a forensic analysis support PDF as raw bytes."""
     buf = BytesIO()
@@ -214,8 +234,41 @@ def build_support_pdf_bytes(
     else:
         story.append(Paragraph("Block-wise heatmap unavailable for this file.", body_style))
 
-    # 5. Calibrated Likelihood Ratio (LR) Evaluation
-    story.append(Paragraph("5. Probabilistic Evaluation (Calibrated Likelihood Ratio)", h2_style))
+    # 5. Classical Statistical Screening Tests
+    story.append(Paragraph("5. Classical Statistical Screening Tests", h2_style))
+    if stat_info is None:
+        story.append(Paragraph("Statistical screening tests were not run for this exhibit.", body_style))
+    elif not stat_info.get("readable"):
+        story.append(
+            Paragraph(
+                f"Statistical screening could not be completed: {html.escape(str(stat_info.get('error', 'Unknown error')))}",
+                body_style,
+            )
+        )
+    else:
+        plausibility = stat_info.get("plausibility_warning")
+        stat_rows = [("Exhibit Format Tested", html.escape(str(stat_info.get("format", "unknown"))))]
+        for test in stat_info.get("tests", []):
+            stat_rows.append((html.escape(str(test.get("name", "Test"))), _stat_value_text(test, plausibility)))
+        stat_rows.append(("Overall Screening Summary", html.escape(str(stat_info.get("summary", "")))))
+        if plausibility:
+            stat_rows.append(("Image Suitability Warning", html.escape(str(plausibility))))
+        unusable = stat_info.get("unusable_channel_results", 0)
+        if unusable:
+            stat_rows.append(("Unusable Channel Results", f"{unusable} (inconclusive; not equivalent to a clean result)"))
+        story.append(_kv_table(stat_rows))
+        story.append(
+            Paragraph(
+                "<i>These are screening indicators, not proof. Limitations of the methods are listed below "
+                "and in Section 7.</i>",
+                body_style,
+            )
+        )
+        for item in stat_info.get("limitations", []):
+            story.append(Paragraph(f"- {html.escape(str(item))}", body_style))
+
+    # 6. Calibrated Likelihood Ratio (LR) Evaluation
+    story.append(Paragraph("6. Probabilistic Evaluation (Calibrated Likelihood Ratio)", h2_style))
     if lr_info:
         lr_rows = [
             ("Calibration Status", lr_info.get("status", "Evaluated")),
@@ -239,12 +292,13 @@ def build_support_pdf_bytes(
             )
         )
 
-    # 6. Methodological Scope & Limitations
-    story.append(Paragraph("6. Methodological Scope & Limitations", h2_style))
+    # 7. Methodological Scope & Limitations
+    story.append(Paragraph("7. Methodological Scope & Limitations", h2_style))
     limitations = [
         "1. Deterministic checks (SHA-256, EXIF, DQT, trailing EOI bytes, magic signatures, and block statistics) identify structural and statistical anomalies but do not by themselves recover hidden payload plaintext.",
         "2. When calibrated ML detectors are enabled, training relies on ALASKA2 subsets and simulated social-media recompression; real-world platform pipelines (e.g., WhatsApp/Telegram) and cover-source mismatches can degrade calibration (increasing Cllr_cal).",
         "3. Whenever calibration validity thresholds are exceeded, StegoProof suppresses confident probabilistic claims and reports 'LR not reliable'.",
+        "4. Classical statistical screening tests (chi-square pairs, RS analysis, approximate JPEG DCT test) are screening indicators only, are weak against modern adaptive embedding, and may be inconclusive or misleading on synthetic or non-photographic images.",
     ]
     for line in limitations:
         story.append(Paragraph(line, body_style))
@@ -261,6 +315,7 @@ def save_support_pdf(
     heatmap_info: Optional[Dict[str, Any]] = None,
     lr_info: Optional[Dict[str, Any]] = None,
     tippett_png_bytes: Optional[bytes] = None,
+    stat_info: Optional[Dict[str, Any]] = None,
 ) -> Path:
     """Build and write the forensic support PDF to disk."""
     out = Path(output_path)
@@ -272,6 +327,7 @@ def save_support_pdf(
         heatmap_info=heatmap_info,
         lr_info=lr_info,
         tippett_png_bytes=tippett_png_bytes,
+        stat_info=stat_info,
     )
     out.write_bytes(pdf_bytes)
     return out
