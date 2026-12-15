@@ -1,4 +1,4 @@
-﻿"""SRM high-pass residual filter bank and lightweight CNN steganalysis detector."""
+"""SRM high-pass residual filter bank and lightweight CNN steganalysis detector."""
 
 from io import BytesIO
 from pathlib import Path

@@ -1,4 +1,4 @@
-﻿"""Leakage-free ALASKA2 subset manifest and Train/Calibration/Validation/Test splitter."""
+"""Leakage-free ALASKA2 subset manifest and Train/Calibration/Validation/Test splitter."""
 
 import csv
 import json

@@ -1,4 +1,4 @@
-﻿"""Deterministic JPEG structure and forensic anomaly checks for StegoProof."""
+"""Deterministic JPEG structure and forensic anomaly checks for StegoProof."""
 
 from pathlib import Path
 from typing import Any, Dict, List, Union

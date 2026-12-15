@@ -1,4 +1,4 @@
-﻿"""Evidence hashing for StegoProof.
+"""Evidence hashing for StegoProof.
 
 Computes SHA-256 hashes of evidence files and builds a small, consistent
 hash report (algorithm, size, IST timestamp, tool name and version).

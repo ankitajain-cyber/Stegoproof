@@ -1,4 +1,4 @@
-﻿"""Image metadata extraction for StegoProof.
+"""Image metadata extraction for StegoProof.
 
 Reads basic image properties and EXIF data with Pillow and returns a plain,
 JSON-friendly dictionary that the report and the app can use.

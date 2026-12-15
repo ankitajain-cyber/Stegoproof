@@ -1,4 +1,4 @@
-﻿"""Block-wise statistical noise residual and LSB anomaly heatmap for StegoProof."""
+"""Block-wise statistical noise residual and LSB anomaly heatmap for StegoProof."""
 
 from io import BytesIO
 from pathlib import Path

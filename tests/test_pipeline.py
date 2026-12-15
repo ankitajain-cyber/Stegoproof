@@ -1,4 +1,4 @@
-﻿"""End-to-end unit and integration tests for StegoProof Phase 1-5 modules."""
+"""End-to-end unit and integration tests for StegoProof Phase 1-5 modules."""
 
 import sys
 import tempfile

@@ -1,4 +1,4 @@
-﻿"""Self-contained GPU training script for StegoProof detectors on an ALASKA2 subset (v2).
+"""Self-contained GPU training script for StegoProof detectors on an ALASKA2 subset (v2).
 
 Usage on Kaggle:
 1. Attach the ALASKA2 Image Steganalysis dataset to your Kaggle notebook.
