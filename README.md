@@ -16,11 +16,25 @@ StegoProof is a Python and Streamlit digital image steganalysis and forensic val
 - `app.py` — Streamlit application (`Integrity and metadata`, `JPEG structure`, `Block heatmap`, `Screening tests`, and `Likelihood ratio` tabs plus PDF download).
 - `src/stegoproof/` — Core modules for hashing, metadata, JPEG parsing, block heatmaps, statistical screening, detector inference, calibration, recompression simulation, and PDF report generation.
 - `scripts/train_stegonet_kaggle.py` — Training script for ALASKA2 grouped splits (`StegoNet-EffNetB0` and `StegoNet-SRM`) with `--smoke-test` support.
-- `tests/` — Pipeline and statistical screening unit tests (`test_pipeline.py` and `test_statistical_tests.py`).
+- `scripts/prepare_model_release.py` — Records the SHA-256 of the production model files in `model_manifest.json` before they are published.
+- `tests/` — Pipeline, statistical screening and model download tests (`test_pipeline.py`, `test_statistical_tests.py`, `test_model_fetch.py`).
+
+## Publishing the Model Files
+
+The trained checkpoint and calibrator are not stored in git. When the app starts it downloads any that are missing from the GitHub Release named in `model_manifest.json`, and checks each file against the SHA-256 recorded there. A file whose digest does not match is rejected, so the app only ever loads the exact files the repository vouches for. The sidebar's *Pipeline status* shows the result for each file.
+
+To publish (or replace) the model files, put `stegonet_best.pt`, `calibrator.json` and `validation_scores.csv` in `models/production/`, then:
+
+```bash
+python scripts/prepare_model_release.py
+gh release create models-v1 models/production/stegonet_best.pt models/production/calibrator.json models/production/validation_scores.csv
+```
+
+Commit the updated `model_manifest.json`. For a new model version, use a new tag (for example `models-v2`, passed as `--tag models-v2` to the script) rather than overwriting old release assets. To download from somewhere other than GitHub Releases, set the `STEGOPROOF_MODEL_URL` environment variable to the folder URL that holds the files.
 
 ## Running Tests & App
 
 ```powershell
-python -m unittest tests\test_pipeline.py -v
-python tests\test_statistical_tests.py
+python -m unittest tests/test_pipeline.py tests/test_model_fetch.py -v
+python tests/test_statistical_tests.py
 streamlit run app.py
