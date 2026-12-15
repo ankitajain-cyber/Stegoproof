@@ -31,12 +31,15 @@ from stegoproof import (
     render_tippett_plot_bytes,
     simulate_recompression_bytes,
 )
+from stegoproof.model_fetch import ensure_model_files
 from stegoproof.statistical_tests import analyze_statistical_tests_from_bytes
 
 PROD_MODEL_DIR = ROOT_DIR / "models" / "production"
 DEFAULT_CKPT_PATH = PROD_MODEL_DIR / "stegonet_best.pt"
 DEFAULT_CAL_JSON = PROD_MODEL_DIR / "calibrator.json"
 DEFAULT_VAL_CSV = PROD_MODEL_DIR / "validation_scores.csv"
+MODEL_MANIFEST = ROOT_DIR / "model_manifest.json"
+FETCH_STATUS_LEVEL = {"verified": "ok", "downloaded": "ok", "mismatch": "caution", "failed": "alert"}
 
 # Palette: graphite ink, bone text, brass accent. Status colours carry meaning only.
 BRASS = "#C9A96A"
@@ -232,6 +235,12 @@ def build_findings(jpeg_info, heatmap_info, stat_info, lr_info) -> list:
     return rows
 
 
+@st.cache_resource(show_spinner="Fetching model files...")
+def fetch_model_files() -> list:
+    """Download missing production model files once per server process, verifying SHA-256."""
+    return ensure_model_files(PROD_MODEL_DIR, MODEL_MANIFEST)
+
+
 @st.cache_resource
 def load_ml_artifacts(
     ckpt_path_str: str,
@@ -296,27 +305,28 @@ with st.sidebar:
         help="Simulate social-app resize/recompression to observe calibration reliability degradation.",
     )
     st.divider()
+    fetch_results = fetch_model_files()
     ckpt_exists = DEFAULT_CKPT_PATH.is_file()
     cal_exists = DEFAULT_CAL_JSON.is_file()
     st.subheader("Pipeline status")
-    st.html(
-        ledger_html(
-            [
-                ("Deterministic core", "ok", "Active"),
-                (
-                    "StegoNet checkpoint",
-                    "ok" if ckpt_exists else "caution",
-                    "Loaded" if ckpt_exists else "Missing: models/production/stegonet_best.pt",
-                ),
-                (
-                    "LR calibrator",
-                    "ok" if cal_exists else "caution",
-                    "Loaded" if cal_exists else "Missing: models/production/calibrator.json",
-                ),
-            ],
-            compact=True,
-        )
-    )
+    status_rows = [
+        ("Deterministic core", "ok", "Active"),
+        (
+            "StegoNet checkpoint",
+            "ok" if ckpt_exists else "caution",
+            "Loaded" if ckpt_exists else "Missing: models/production/stegonet_best.pt",
+        ),
+        (
+            "LR calibrator",
+            "ok" if cal_exists else "caution",
+            "Loaded" if cal_exists else "Missing: models/production/calibrator.json",
+        ),
+    ]
+    if not fetch_results:
+        status_rows.append(("Model download", "na", "No model files published in model_manifest.json"))
+    for res in fetch_results:
+        status_rows.append((res["name"], FETCH_STATUS_LEVEL[res["status"]], res["detail"]))
+    st.html(ledger_html(status_rows, compact=True))
 
 uploaded_file = st.file_uploader(
     "Upload an image exhibit (JPEG, PNG, BMP, TIFF or WebP)",
