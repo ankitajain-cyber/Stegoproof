@@ -1,4 +1,4 @@
-﻿"""StegoProof forensic steganalysis and calibrated likelihood-ratio package."""
+"""StegoProof forensic steganalysis and calibrated likelihood-ratio package."""
 
 __version__ = "0.2.0"
 

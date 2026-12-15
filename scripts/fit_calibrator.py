@@ -1,4 +1,4 @@
-﻿"""Fit ForensicLRCalibrator on Kaggle score CSVs, render Tippett plot, and audit test metrics.
+"""Fit ForensicLRCalibrator on Kaggle score CSVs, render Tippett plot, and audit test metrics.
 
 Usage:
   python scripts/fit_calibrator.py --artifacts-dir models/production

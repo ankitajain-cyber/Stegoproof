@@ -1,4 +1,4 @@
-﻿"""Forensic Likelihood Ratio (LR) calibration, Cllr/ECE metrics, Tippett plots, and reliability guardrails."""
+"""Forensic Likelihood Ratio (LR) calibration, Cllr/ECE metrics, Tippett plots, and reliability guardrails."""
 
 import csv
 import json

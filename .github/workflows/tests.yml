@@ -1,0 +1,31 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Pipeline tests
+        run: python -m unittest tests/test_pipeline.py -v
+      - name: Statistical screening tests
+        run: python tests/test_statistical_tests.py
+      - name: App starts without errors
+        run: |
+          python - <<'PY'
+          from streamlit.testing.v1 import AppTest
+          at = AppTest.from_file("app.py", default_timeout=120).run()
+          errors = [e.value for e in at.exception]
+          assert not errors, errors
+          print("app.py ran with no exceptions")
+          PY

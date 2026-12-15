@@ -1,4 +1,4 @@
-﻿"""Simulated social-app recompression pipelines and forensic LR calibration degradation evaluator."""
+"""Simulated social-app recompression pipelines and forensic LR calibration degradation evaluator."""
 
 import csv
 from io import BytesIO
